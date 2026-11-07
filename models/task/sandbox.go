@@ -28,6 +28,9 @@ type Sandbox struct {
 	Agent string `bun:"agent,notnull,default:''" json:"agent"`
 	// Name is the runtime's sandbox name and the socket file.
 	Name string `bun:"name,notnull,unique" json:"name"`
+	// Node is the compute node the sandbox runs on (ADR 0019), a name
+	// from the config file's sandboxes.nodes; empty for this host.
+	Node string `bun:"node,notnull,default:''" json:"node"`
 	// Spec is the environment block the sandbox booted from.
 	Spec json.RawMessage `bun:"type:jsonb" json:"spec"`
 	// Command is started as the first terminal once booted. Empty means none.
@@ -160,6 +163,17 @@ func SandboxNameTaken(ctx context.Context, db bun.IDB, name string) (bool, error
 	}
 
 	return exists, nil
+}
+
+// CountLiveSandboxes counts the sandboxes on node that are allocated and
+// not stopped: those that hold a VM there, booting or running (ADR 0019).
+func CountLiveSandboxes(ctx context.Context, db bun.IDB, node string) (int, error) {
+	count, err := db.NewSelect().Model((*Sandbox)(nil)).Where("node = ?", node).Where("boot_error IS NULL").Where("stopped_at IS NULL").Count(ctx)
+	if err != nil {
+		return 0, ez.Wrap(err)
+	}
+
+	return count, nil
 }
 
 // ListSandboxes returns every sandbox, newest first.

@@ -1684,6 +1684,8 @@ export interface components {
             task_id: string;
             /** @description The task's name; empty for an agent's home (ADR 0016). */
             task: string;
+            /** @description The compute node the sandbox runs on, a name from the config file's sandboxes.nodes (ADR 0019); empty for the host agc runs on. */
+            node: string;
             /** @description The name of the persistent agent whose home this is (ADR 0016), kept in step when the agent is renamed; empty for a task's sandbox. */
             agent: string;
             /** @description The runtime's sandbox name, also its socket file. <task>, then <task>-2, <task>-3; an agent's home is named after the agent the same way and keeps its name when the agent is renamed. */

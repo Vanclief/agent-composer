@@ -951,12 +951,14 @@ func TestStartListenerLeavesASocketServedElsewhere(t *testing.T) {
 	}
 	routes := func(*http.ServeMux) {}
 
-	err := env.api.startListener("shared", caller, routes)
+	shared := &taskmodels.Sandbox{Name: "shared"}
+
+	err := env.api.startListener(shared, caller, routes)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	err = other.startListener("shared", caller, routes)
+	err = other.startListener(shared, caller, routes)
 	if err != nil {
 		t.Fatal(err)
 	}

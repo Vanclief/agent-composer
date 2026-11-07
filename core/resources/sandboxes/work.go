@@ -10,6 +10,7 @@ import (
 	"github.com/vanclief/ez"
 
 	"github.com/vanclief/agent-composer/executor"
+	taskmodels "github.com/vanclief/agent-composer/models/task"
 	"github.com/vanclief/agent-composer/task"
 )
 
@@ -34,16 +35,18 @@ func (api *API) addWork(ctx context.Context, view *SandboxView) {
 		return
 	}
 
-	view.Work = api.checkWork(ctx, view.Name, view.Spec)
+	view.Work = api.checkWork(ctx, &taskmodels.Sandbox{Name: view.Name, Node: view.Node}, view.Spec)
 }
 
 // checkWork reads the work in a running sandbox's clone. Any failure is
 // logged once and yields nil, never an error.
-func (api *API) checkWork(ctx context.Context, name string, spec task.Spec) *Work {
+func (api *API) checkWork(ctx context.Context, record *taskmodels.Sandbox, spec task.Spec) *Work {
+	name := record.Name
+
 	ctx, cancel := context.WithTimeout(ctx, workTimeout)
 	defer cancel()
 
-	sb, err := api.rt.Connect(ctx, name)
+	sb, err := api.Executor(ctx, record)
 	if err != nil {
 		log.Warn().Err(err).Str("sandbox", name).Msg("cannot check the clone for unpushed work")
 		return nil

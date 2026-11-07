@@ -125,7 +125,14 @@ func (api *API) AllocateHome(ctx context.Context, request HomeRequest) (*Sandbox
 		return nil, ez.Wrap(err)
 	}
 
-	record := &taskmodels.Sandbox{Agent: request.Agent, Volume: task.VolumeName(request.Agent), Spec: encodedSpec, Command: strings.TrimSpace(request.Command), Instructions: request.Instructions}
+	volume := task.VolumeName(request.Agent)
+
+	n, err := api.homeNode(ctx, volume)
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+
+	record := &taskmodels.Sandbox{Agent: request.Agent, Node: n.name, Volume: volume, Spec: encodedSpec, Command: strings.TrimSpace(request.Command), Instructions: request.Instructions}
 
 	err = api.insert(ctx, request.Agent, record)
 	if err != nil {
@@ -179,7 +186,9 @@ func briefPath(record *taskmodels.Sandbox) string {
 
 // startHomeListener serves an agent's home: messaging as the agent, and
 // the agent routes. agc task deliver has nothing to deliver in a home.
-func (api *API) startHomeListener(home string) error {
+func (api *API) startHomeListener(record *taskmodels.Sandbox) error {
+	home := record.Name
+
 	caller := func(r *http.Request) (messaging.Caller, error) {
 		homes, err := api.currentHomes()
 		if err != nil {
@@ -189,7 +198,7 @@ func (api *API) startHomeListener(home string) error {
 		return homes.Caller(r.Context(), home)
 	}
 
-	return api.startListener(home, caller, func(mux *http.ServeMux) {
+	return api.startListener(record, caller, func(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+httpapi.DeliverPath, func(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, ez.New(ez.EINVALID, "sandbox "+home+" is an agent's home and has no task to deliver; agents manage tasks, they do not deliver them", nil))
 		})

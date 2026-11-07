@@ -109,10 +109,12 @@ func (t Turn) Summary() TurnSummary {
 	}
 }
 
-// SandboxVolumes finds a task sandbox's volume directory on the host;
-// *sandboxes.API is one.
+// SandboxVolumes finds a volume directory on this host, a task sandbox's
+// or a named one (an agent's), pulled from its node when it is on one
+// (ADR 0019); *sandboxes.API is one.
 type SandboxVolumes interface {
 	VolumeDir(ctx context.Context, id uuid.UUID, name string) (string, error)
+	NamedVolumeDir(ctx context.Context, volume string) (string, error)
 }
 
 // TurnsAPI serves the turns of agents (volume agc-<agent>) and of task
@@ -191,7 +193,7 @@ func (api *TurnsAPI) ListTurns(ctx context.Context, requester interface{}, reque
 		return nil, ez.Wrap(err)
 	}
 
-	dir, err := api.agentVolume(request.Name)
+	dir, err := api.agentVolume(ctx, request.Name)
 	if err != nil {
 		return nil, ez.Wrap(err)
 	}
@@ -206,7 +208,7 @@ func (api *TurnsAPI) GetTurn(ctx context.Context, requester interface{}, request
 		return nil, ez.Wrap(err)
 	}
 
-	dir, err := api.agentVolume(request.Name)
+	dir, err := api.agentVolume(ctx, request.Name)
 	if err != nil {
 		return nil, ez.Wrap(err)
 	}
@@ -275,10 +277,25 @@ func (api *TurnsAPI) GetSandboxTurn(ctx context.Context, requester interface{}, 
 	return getTurn(dir, request.N)
 }
 
-// agentVolume is the host directory of the agent's volume, agc-<name> by
-// construction (ADR 0016 item 5), ENOTFOUND when it is not on the host.
-func (api *TurnsAPI) agentVolume(name string) (string, error) {
+// agentVolume is a directory on this host holding the agent's volume,
+// agc-<name> by construction (ADR 0016 item 5), found through sandboxes
+// when set (on any node), else under volumeRoot; ENOTFOUND when it is
+// nowhere.
+func (api *TurnsAPI) agentVolume(ctx context.Context, name string) (string, error) {
 	volume := task.VolumeName(name)
+
+	if api.sandboxes != nil {
+		dir, err := api.sandboxes.NamedVolumeDir(ctx, volume)
+		if ez.ErrorCode(err) == ez.ENOTFOUND {
+			return "", ez.New(ez.ENOTFOUND, "agent "+name+" has no volume "+volume, err)
+		}
+		if err != nil {
+			return "", ez.Wrap(err)
+		}
+
+		return dir, nil
+	}
+
 	dir := filepath.Join(api.volumeRoot, volume)
 
 	info, err := os.Stat(dir)

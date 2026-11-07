@@ -162,6 +162,18 @@ func NewStack(rootCtx context.Context, opts StackOptions) (*Stack, error) {
 	skillsAPI := skills.NewAPI(SkillsDir(home))
 	sandboxesAPI.SetSkillsDir(skillsAPI.Dir())
 
+	// Compute nodes (ADR 0019); remote volumes are read from copies
+	// under <home>/volumes/<node>/<volume>.
+	nodeSettings, err := ctrl.Nodes()
+	if err != nil {
+		return nil, err
+	}
+	nodes := []sandboxes.Node{}
+	for _, entry := range nodeSettings {
+		nodes = append(nodes, sandboxes.Node{Name: entry.Name, Host: entry.Host, Max: entry.Max})
+	}
+	sandboxesAPI.SetNodes(nodes, filepath.Join(home, "volumes"))
+
 	accountsUsage := usage.NewPoller(usage.NoAccounts{}, secretsPath)
 
 	// Accounts are rows plus secrets.env lines; a running sandbox naming

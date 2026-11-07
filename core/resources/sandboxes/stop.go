@@ -55,7 +55,12 @@ func (api *API) Stop(ctx context.Context, requester interface{}, request *StopRe
 // stop shuts the VM down, stops the listener and sets stopped_at: what
 // Stop does once the sandbox is known to be booted.
 func (api *API) stop(ctx context.Context, record *taskmodels.Sandbox) error {
-	err := api.rt.Stop(ctx, record.Name)
+	rt, err := api.runtimeOf(record)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	err = rt.Stop(ctx, record.Name)
 	if err != nil {
 		return ez.Wrap(err)
 	}

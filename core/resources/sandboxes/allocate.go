@@ -102,7 +102,12 @@ func (api *API) AllocateFor(ctx context.Context, owner *taskmodels.Task, request
 		command = AgentCommand(owner)
 	}
 
-	record := &taskmodels.Sandbox{TaskID: owner.ID, Spec: encodedSpec, Command: command, Instructions: Instructions(owner, spec)}
+	n, err := api.place(ctx)
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+
+	record := &taskmodels.Sandbox{TaskID: owner.ID, Node: n.name, Spec: encodedSpec, Command: command, Instructions: Instructions(owner, spec)}
 
 	err = api.insert(ctx, owner.Name, record)
 	if err != nil {
@@ -175,7 +180,7 @@ func (api *API) insert(ctx context.Context, base string, record *taskmodels.Sand
 		}
 
 		if !taken {
-			taken, err = api.volumeExists(task.VolumeName(candidate))
+			taken, err = api.volumeExists(ctx, task.VolumeName(candidate))
 			if err != nil {
 				return ez.Wrap(err)
 			}
@@ -260,7 +265,17 @@ func (api *API) boot(ctx context.Context, record *taskmodels.Sandbox, owner *tas
 func (api *API) bootSandbox(ctx context.Context, record *taskmodels.Sandbox, owner *taskmodels.Task, spec task.Spec, bindings []secrets.Binding) error {
 	name := record.Name
 
-	sandboxSpec, err := spec.SandboxSpec(owner.Name, name, record.Volume, bindings, api.socketPath(name), msgVsockPort)
+	n, err := api.nodeOf(record)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	vsock, err := api.vsockPath(ctx, n, name)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	sandboxSpec, err := spec.SandboxSpec(owner.Name, name, record.Volume, bindings, vsock, msgVsockPort)
 	if err != nil {
 		return ez.Wrap(err)
 	}
@@ -271,7 +286,7 @@ func (api *API) bootSandbox(ctx context.Context, record *taskmodels.Sandbox, own
 		return ez.Wrap(err)
 	}
 
-	sb, err := api.rt.Create(ctx, sandboxSpec)
+	sb, err := n.rt.Create(ctx, sandboxSpec)
 	if err != nil {
 		api.stopListener(name)
 		return ez.Wrap(err)
@@ -279,7 +294,7 @@ func (api *API) bootSandbox(ctx context.Context, record *taskmodels.Sandbox, own
 
 	err = prepare(ctx, sb, spec, briefPath(record), record.Instructions, api.skillsRepo())
 	if err != nil {
-		return api.discard(ctx, name, sb, err)
+		return api.discard(ctx, n, name, sb, err)
 	}
 
 	now := time.Now().UTC()
@@ -287,13 +302,13 @@ func (api *API) bootSandbox(ctx context.Context, record *taskmodels.Sandbox, own
 
 	err = record.Update(ctx, api.db, "booted_at")
 	if err != nil {
-		return api.discard(ctx, name, sb, err)
+		return api.discard(ctx, n, name, sb, err)
 	}
 
 	if record.Command != "" {
 		_, err = sb.StartTerminal(ctx, jobCommand(record, spec))
 		if err != nil {
-			return api.discard(ctx, name, sb, jobError(record, err))
+			return api.discard(ctx, n, name, sb, jobError(record, err))
 		}
 	}
 
@@ -745,15 +760,15 @@ func run(ctx context.Context, sb Sandbox, cmd executor.Command, what string) err
 // discard undoes a half-booted sandbox: stops and removes the VM and its
 // listener. The returned error is cause, extended to say what happened to
 // the VM.
-func (api *API) discard(ctx context.Context, name string, sb Sandbox, cause error) error {
+func (api *API) discard(ctx context.Context, n *node, name string, sb Sandbox, cause error) error {
 	cleanupCtx := context.WithoutCancel(ctx)
 
 	_ = sb.Detach(cleanupCtx)
 	api.stopListener(name)
 
-	err := api.rt.Stop(cleanupCtx, name)
+	err := n.rt.Stop(cleanupCtx, name)
 	if err == nil {
-		err = api.rt.Remove(cleanupCtx, name)
+		err = n.rt.Remove(cleanupCtx, name)
 	}
 
 	msg := ez.ErrorMessage(cause) + " (sandbox " + name + " was removed)"

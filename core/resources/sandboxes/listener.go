@@ -34,7 +34,7 @@ func (api *API) socketPath(name string) string {
 // an agent's home, as that agent (startHomeListener).
 func (api *API) startSandboxListener(record *taskmodels.Sandbox, owner *taskmodels.Task, spec task.Spec) error {
 	if record.Agent != "" {
-		return api.startHomeListener(record.Name)
+		return api.startHomeListener(record)
 	}
 
 	grants, err := Grants(spec)
@@ -48,7 +48,7 @@ func (api *API) startSandboxListener(record *taskmodels.Sandbox, owner *taskmode
 
 	pieces := newShotPieces()
 
-	return api.startListener(record.Name, caller, func(mux *http.ServeMux) {
+	return api.startListener(record, caller, func(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+httpapi.ShotPiecePath, api.serveShotPiece(record.Name, pieces))
 		mux.HandleFunc("POST "+httpapi.DeliverPath, api.serveDeliver(record.Name, owner.Name, pieces))
 	})
@@ -67,17 +67,56 @@ func Grants(spec task.Spec) ([]messaging.Grant, error) {
 	return grants, nil
 }
 
-// startListener serves messaging for the sandbox called name, as caller
-// says, plus the routes routes adds, on the sandbox's socket, unless this
+// startListener serves messaging for the sandbox record, as caller says,
+// plus the routes routes adds, on the sandbox's socket, unless this
 // process already does, or another agc process does (the socket answers).
-// A socket nobody answers is stale and replaced.
-func (api *API) startListener(name string, caller func(*http.Request) (messaging.Caller, error), routes func(mux *http.ServeMux)) error {
+// A socket nobody answers is stale and replaced. For a sandbox on a
+// remote node the socket is then forwarded to the node, where the VM
+// dials it (ADR 0019); the listener is registered first, so the forward,
+// which takes seconds, runs with the API unlocked, and is dropped with
+// the listener if it fails.
+func (api *API) startListener(record *taskmodels.Sandbox, caller func(*http.Request) (messaging.Caller, error), routes func(mux *http.ServeMux)) error {
+	name := record.Name
+
+	n, err := api.nodeOf(record)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	l, path, err := api.listen(name, caller, routes)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	if l == nil || n.remote == nil {
+		return nil
+	}
+
+	remote, err := api.vsockPath(api.rootCtx, n, name)
+	if err == nil {
+		l.forward, err = n.remote.Forward(api.rootCtx, path, remote)
+	}
+	if err != nil {
+		api.stopListener(name)
+		return ez.Wrap(err)
+	}
+
+	l.node = n.remote
+	l.remote = remote
+
+	return nil
+}
+
+// listen serves the sandbox's socket and registers the listener, which
+// it returns with the socket path; nil when a listener already serves
+// the socket, here or in another process.
+func (api *API) listen(name string, caller func(*http.Request) (messaging.Caller, error), routes func(mux *http.ServeMux)) (*listener, string, error) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
 	_, ok := api.listeners[name]
 	if ok {
-		return nil
+		return nil, "", nil
 	}
 
 	path := api.socketPath(name)
@@ -85,22 +124,22 @@ func (api *API) startListener(name string, caller func(*http.Request) (messaging
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err == nil {
 		_ = conn.Close()
-		return nil
+		return nil, "", nil
 	}
 
 	err = os.MkdirAll(api.socketDir, 0o700)
 	if err != nil {
-		return ez.New(ez.EINTERNAL, "cannot create socket directory "+api.socketDir, err)
+		return nil, "", ez.New(ez.EINTERNAL, "cannot create socket directory "+api.socketDir, err)
 	}
 
 	err = os.Remove(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return ez.New(ez.EINTERNAL, "cannot remove stale socket "+path, err)
+		return nil, "", ez.New(ez.EINTERNAL, "cannot remove stale socket "+path, err)
 	}
 
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		return ez.New(ez.EINTERNAL, "cannot listen on "+path, err)
+		return nil, "", ez.New(ez.EINTERNAL, "cannot listen on "+path, err)
 	}
 
 	mux := http.NewServeMux()
@@ -116,9 +155,10 @@ func (api *API) startListener(name string, caller func(*http.Request) (messaging
 		}
 	}()
 
-	api.listeners[name] = &listener{srv: srv, ln: ln}
+	l := &listener{srv: srv, ln: ln}
+	api.listeners[name] = l
 
-	return nil
+	return l, path, nil
 }
 
 // DeliverFunc delivers the task called taskName with summary and report,
@@ -197,4 +237,8 @@ func (api *API) stopListener(name string) {
 	}
 
 	_ = l.ln.Close()
+
+	if l.forward != nil {
+		l.forward.Stop(ctx, l.node, l.remote)
+	}
 }

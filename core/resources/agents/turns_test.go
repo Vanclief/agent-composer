@@ -266,6 +266,15 @@ func (f fakeVolumes) VolumeDir(ctx context.Context, id uuid.UUID, name string) (
 	return dir, nil
 }
 
+func (f fakeVolumes) NamedVolumeDir(ctx context.Context, volume string) (string, error) {
+	dir, ok := f[volume]
+	if !ok {
+		return "", ez.New(ez.ENOTFOUND, "volume "+volume+" not found", nil)
+	}
+
+	return dir, nil
+}
+
 func TestSandboxTurns(t *testing.T) {
 	root, dir := newVolumes(t)
 	api := NewTurnsAPI(root, fakeVolumes{"review-42": dir})

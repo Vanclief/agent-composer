@@ -215,7 +215,12 @@ func (api *API) collectable(ctx context.Context, record *taskmodels.Sandbox, own
 		return false
 	}
 
-	status, err := api.rt.Status(ctx, record.Name)
+	rt, err := api.runtimeOf(record)
+	if err != nil {
+		return false
+	}
+
+	status, err := rt.Status(ctx, record.Name)
 	if err != nil {
 		return false
 	}

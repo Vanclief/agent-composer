@@ -3319,6 +3319,11 @@ components:
         task:
           type: string
           description: The task's name; empty for an agent's home (ADR 0016).
+        node:
+          type: string
+          description: >
+            The compute node the sandbox runs on, a name from the config file's sandboxes.nodes
+            (ADR 0019); empty for the host agc runs on.
         agent:
           type: string
           description: >
@@ -3386,6 +3391,7 @@ components:
         - id
         - task_id
         - task
+        - node
         - agent
         - name
         - spec

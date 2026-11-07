@@ -148,8 +148,8 @@ func TestSetupOnFreshDatabaseKeepsSingleTitleColumn(t *testing.T) {
 		t.Fatal("fresh tasks table should have exactly one title column")
 	}
 
-	if countAppliedMigrations(t, controller) != 16 {
-		t.Fatal("the title, sandboxes, task agents, task notify, task acceptance, message kind, sandbox volume, schedules, agents, task report, accounts, account sign-in, channel archives, agent effort, message images and message turn_for migrations should be recorded as applied")
+	if countAppliedMigrations(t, controller) != 17 {
+		t.Fatal("the title, sandboxes, task agents, task notify, task acceptance, message kind, sandbox volume, schedules, agents, task report, accounts, account sign-in, channel archives, agent effort, message images, message turn_for and sandbox node migrations should be recorded as applied")
 	}
 }
 

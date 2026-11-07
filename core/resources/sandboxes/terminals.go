@@ -26,7 +26,7 @@ func (api *API) TerminalExecutor(ctx context.Context, id uuid.UUID, name string)
 		return nil, nil, ez.Wrap(err)
 	}
 
-	sb, err := api.Executor(ctx, record.Name)
+	sb, err := api.Executor(ctx, record)
 	if err != nil {
 		return nil, nil, ez.Wrap(err)
 	}

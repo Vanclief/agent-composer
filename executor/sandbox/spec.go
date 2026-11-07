@@ -125,8 +125,17 @@ type Info struct {
 	Status string
 }
 
-// Validate applies defaults and rejects a spec the runtime cannot honor.
+// maxCPUs is what a spec may ask of a node, whose cores this host does
+// not know; msb refuses more than the node has.
+const maxCPUs = 255
+
+// Validate applies defaults and rejects a spec this host cannot honor.
 func (s *Spec) Validate() error {
+	return s.validate(runtime.NumCPU())
+}
+
+// validate is Validate for a host with cpus cores.
+func (s *Spec) validate(cpus int) error {
 	if s.Name == "" {
 		return ez.New(ez.EINVALID, "name is required", nil)
 	}
@@ -139,8 +148,8 @@ func (s *Spec) Validate() error {
 	if s.CPUs == 0 {
 		s.CPUs = defaultCPUs
 	}
-	if int(s.CPUs) > runtime.NumCPU() {
-		return ez.New(ez.EINVALID, fmt.Sprintf("cpus is %d but this host has %d", s.CPUs, runtime.NumCPU()), nil)
+	if int(s.CPUs) > cpus {
+		return ez.New(ez.EINVALID, fmt.Sprintf("cpus is %d but this host has %d", s.CPUs, cpus), nil)
 	}
 	if s.MemoryMiB == 0 {
 		s.MemoryMiB = defaultMemoryMiB

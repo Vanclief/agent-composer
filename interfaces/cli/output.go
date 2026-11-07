@@ -104,12 +104,21 @@ func writeSandboxes(w io.Writer, list *sandboxes.ListResponse) {
 	}
 
 	var total uint32
-	fmt.Fprintln(w, "NAME\tSTATUS\tDISK\tTASK")
+	fmt.Fprintln(w, "NAME\tSTATUS\tDISK\tNODE\tTASK")
 	for _, view := range list.Sandboxes {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", view.Name, sandboxStatus(view), view.Disk, view.Task)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", view.Name, sandboxStatus(view), view.Disk, nodeWord(view.Node), view.Task)
 		total += view.DiskMiB
 	}
 	fmt.Fprintf(w, "%d sandboxes, %s of disk\n", len(list.Sandboxes), sandbox.FormatSize(total))
+}
+
+// nodeWord is the node column: the node's name, or local for this host.
+func nodeWord(node string) string {
+	if node == "" {
+		return "local"
+	}
+
+	return node
 }
 
 // writeGC prints what the collector deleted, or would with --dry-run.

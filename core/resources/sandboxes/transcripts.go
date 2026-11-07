@@ -48,20 +48,6 @@ func VolumeRoot() string {
 	return filepath.Join(home, ".microsandbox", "volumes")
 }
 
-// volumeExists reports whether the named volume's directory is on the host.
-func (api *API) volumeExists(volume string) (bool, error) {
-	_, err := os.Stat(filepath.Join(api.volumeRoot, volume))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-
-	if err != nil {
-		return false, ez.New(ez.EINTERNAL, "cannot read volume "+volume, err)
-	}
-
-	return true, nil
-}
-
 // Transcript is one harness session file on a sandbox volume. Path is
 // relative to the volume, which the guest sees at task.HarnessDir.
 type Transcript struct {
@@ -98,7 +84,12 @@ func (api *API) ListTranscripts(ctx context.Context, requester interface{}, requ
 		return nil, ez.Wrap(err)
 	}
 
-	root, err := os.OpenRoot(filepath.Join(api.volumeRoot, volume))
+	dir, err := api.volumeDir(ctx, volume)
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, ez.New(ez.EINTERNAL, "cannot open volume "+volume, err)
 	}
@@ -165,7 +156,12 @@ func (api *API) OpenTranscript(ctx context.Context, requester interface{}, reque
 		return nil, ez.Wrap(err)
 	}
 
-	root, err := os.OpenRoot(filepath.Join(api.volumeRoot, volume))
+	dir, err := api.volumeDir(ctx, volume)
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, ez.New(ez.EINTERNAL, "cannot open volume "+volume, err)
 	}
@@ -228,9 +224,10 @@ func VolumeTranscripts(root *os.Root) ([]Transcript, error) {
 	return transcripts, nil
 }
 
-// VolumeDir returns the host directory of the volume of the sandbox named
-// by id or name, found the way the transcript routes find it (a deleted
-// sandbox's name still finds its volume).
+// VolumeDir returns a directory on this host holding the volume of the
+// sandbox named by id or name, found the way the transcript routes find
+// it (a deleted sandbox's name still finds its volume): the volume
+// itself, or a copy pulled from its node (volumeDir).
 func (api *API) VolumeDir(ctx context.Context, id uuid.UUID, name string) (string, error) {
 	err := validateRef(id, name)
 	if err != nil {
@@ -242,7 +239,17 @@ func (api *API) VolumeDir(ctx context.Context, id uuid.UUID, name string) (strin
 		return "", ez.Wrap(err)
 	}
 
-	return filepath.Join(api.volumeRoot, volume), nil
+	return api.volumeDir(ctx, volume)
+}
+
+// NamedVolumeDir is VolumeDir for a volume named directly, such as an
+// agent's agc-<name>; ENOTFOUND when no node has it.
+func (api *API) NamedVolumeDir(ctx context.Context, volume string) (string, error) {
+	if !volumeNameOK(volume) {
+		return "", ez.New(ez.EINVALID, "volume name "+volume+" is not valid", nil)
+	}
+
+	return api.volumeDir(ctx, volume)
 }
 
 // VolumeRootDir is the host directory holding the named volumes this API
@@ -271,7 +278,7 @@ func (api *API) findVolume(ctx context.Context, id uuid.UUID, name string) (stri
 		return "", ez.Wrap(err)
 	}
 
-	exists, statErr := api.volumeExists(volume)
+	exists, statErr := api.volumeExists(ctx, volume)
 	if statErr != nil {
 		return "", ez.Wrap(statErr)
 	}

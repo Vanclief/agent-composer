@@ -32,7 +32,12 @@ func (api *API) Resume(ctx context.Context) error {
 			continue
 		}
 
-		status, err := api.rt.Status(ctx, name)
+		rt, err := api.runtimeOf(record)
+
+		var status string
+		if err == nil {
+			status, err = rt.Status(ctx, name)
+		}
 		if err != nil {
 			log.Warn().Err(err).Str("sandbox", name).Msg("cannot read sandbox status")
 			continue

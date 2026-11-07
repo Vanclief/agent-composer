@@ -56,20 +56,25 @@ func (api *API) Remove(ctx context.Context, record *taskmodels.Sandbox) error {
 
 	api.cancelBoot(name)
 
-	status, err := api.rt.Status(ctx, name)
+	rt, err := api.runtimeOf(record)
+	if err != nil {
+		return ez.Wrap(err)
+	}
+
+	status, err := rt.Status(ctx, name)
 	if err != nil && ez.ErrorCode(err) != ez.ENOTFOUND {
 		return ez.Wrap(err)
 	}
 
 	if err == nil {
 		if status != StatusStopped {
-			err = api.rt.Stop(ctx, name)
+			err = rt.Stop(ctx, name)
 			if err != nil {
 				return ez.Wrap(err)
 			}
 		}
 
-		err = api.rt.Remove(ctx, name)
+		err = rt.Remove(ctx, name)
 		if err != nil {
 			return ez.Wrap(err)
 		}

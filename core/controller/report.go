@@ -27,6 +27,9 @@ type ConfigReport struct {
 	AppPort string `json:"app_port"`
 	// Defaults are the task defaults in effect, after the environment.
 	Defaults DefaultsSettings `json:"defaults"`
+	// Nodes are the compute nodes of sandboxes.nodes (ADR 0019); none
+	// means this host runs every sandbox.
+	Nodes []NodeSettings `json:"nodes"`
 }
 
 // ConfigReport works on a Load-ed controller — no database connection
@@ -40,6 +43,12 @@ func (controller *Controller) ConfigReport() (*ConfigReport, error) {
 		AppPort:         controller.Config.App.Port,
 		Defaults:        controller.Defaults(),
 	}
+
+	nodes, err := controller.Nodes()
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+	report.Nodes = nodes
 
 	home, err := os.UserHomeDir()
 	if err != nil {

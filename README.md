@@ -201,6 +201,22 @@ agc needs no configuration. To opt into PostgreSQL instead of SQLite, create `~/
 
 A `postgres` section with a host or database set selects PostgreSQL; without one (or without a config file) agc uses `~/.agent_composer/agc.db`. `agc config` always tells you which is active and why. `POSTGRES_PASSWORD` can be passed as an environment variable.
 
+**Compute nodes**
+
+Sandboxes run on the host `agc rest` runs on unless `sandboxes.nodes` lists where they go (ADR 0019): hosts reached over ssh that have `msb` installed, in order of preference. A node without `host` is this host; `max` caps how many sandboxes a node holds at once (`0`, no limit). A Mac without KVM lists only the rig:
+
+```json
+{
+  "sandboxes": {
+    "nodes": [
+      { "name": "rig", "host": "vanclief@192.168.0.45", "max": 6 }
+    ]
+  }
+}
+```
+
+Set up key login first (`ssh vanclief@192.168.0.45` must open with no prompt): agc runs every session with `BatchMode=yes`. Everything else stays here: the database, the secrets file (values reach the node's `msb` on the session's stdin, never a command line), the messaging sockets (forwarded to the node with `ssh -R`), and the transcripts, read from a copy pulled under `~/.agent_composer/volumes/<node>/`. `agc sandbox list` shows each sandbox's node; `agc config` lists the nodes.
+
 **Knowledge and agents directories**
 
 agc reads two directories under its home, `~/.agent_composer`, on every request, so edits show at once:

@@ -123,7 +123,7 @@ func TestAgentRoutes(t *testing.T) {
 		// Wake on an awake agent is a no-op.
 		{http.MethodPost, "/api/agents/ada/wake", "", http.StatusOK, `"state":"awake"`},
 		// The home is a sandbox with no task, linking back to its agent.
-		{http.MethodGet, "/api/sandboxes/ada", "", http.StatusOK, `"task":"","agent":"ada","name":"ada"`},
+		{http.MethodGet, "/api/sandboxes/ada", "", http.StatusOK, `"task":"","node":"","agent":"ada","name":"ada"`},
 		{http.MethodPost, "/api/agents/ada/sleep", "", http.StatusOK, `"state":"asleep","home":"ada"`},
 		{http.MethodPost, "/api/agents/ada/wake", "", http.StatusOK, `"state":"awake"`},
 		{http.MethodDelete, "/api/agents/ada", "", http.StatusOK, `{"deleted":true,"name":"ada"}`},

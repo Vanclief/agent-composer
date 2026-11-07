@@ -75,6 +75,11 @@ type API struct {
 	// volumeRoot is where msb keeps named volumes on this host
 	// (VolumeRoot), read for transcripts.
 	volumeRoot string
+	// nodes are the configured compute nodes in order of preference,
+	// none when this host runs every sandbox (ADR 0019); mirrorDir is
+	// where remote volumes are copied to be read.
+	nodes     []*node
+	mirrorDir string
 	// rootCtx is what boots derive from, so they outlive the request that
 	// allocated them and end with the process.
 	rootCtx context.Context
@@ -184,10 +189,15 @@ func (api *API) publishCurrent(ctx context.Context, record *taskmodels.Sandbox, 
 	api.publish(view)
 }
 
-// listener is one sandbox's messaging server and the socket it serves.
+// listener is one sandbox's messaging server and the socket it serves,
+// with, for a sandbox on a remote node, the forward that puts the socket
+// on the node (ADR 0019).
 type listener struct {
-	srv *http.Server
-	ln  net.Listener
+	srv     *http.Server
+	ln      net.Listener
+	forward *sandbox.Forward
+	node    *sandbox.Node
+	remote  string
 }
 
 // NewAPI returns the sandboxes API. rootCtx bounds background boots,
@@ -253,6 +263,9 @@ type SandboxView struct {
 	TaskID uuid.UUID `json:"task_id"`
 	// Task is the task's name, empty for an agent's home.
 	Task string `json:"task"`
+	// Node is the compute node the sandbox runs on, empty for this host
+	// (ADR 0019).
+	Node string `json:"node"`
 	// Agent is the name of the persistent agent whose home this is
 	// (ADR 0016), empty for a task's sandbox.
 	Agent string    `json:"agent"`
@@ -356,6 +369,7 @@ func baseView(record *taskmodels.Sandbox, owner *taskmodels.Task) (*SandboxView,
 		ID:           record.ID,
 		TaskID:       record.TaskID,
 		Task:         owner.Name,
+		Node:         record.Node,
 		Agent:        record.Agent,
 		Name:         record.Name,
 		Spec:         spec,
@@ -409,7 +423,12 @@ func (api *API) view(ctx context.Context, record *taskmodels.Sandbox, owner *tas
 		return view, nil
 	}
 
-	status, err := api.rt.Status(ctx, record.Name)
+	rt, err := api.runtimeOf(record)
+
+	var status string
+	if err == nil {
+		status, err = rt.Status(ctx, record.Name)
+	}
 	if err != nil {
 		view.Status = StatusUnknown
 		view.StatusError = ez.ErrorMessage(err)
@@ -479,9 +498,15 @@ func (api *API) resolveSecrets(ctx context.Context, spec task.Spec, harness agen
 	return spec, bindings, nil
 }
 
-// Executor connects to a running sandbox, for terminals and workflow steps.
-func (api *API) Executor(ctx context.Context, name string) (Sandbox, error) {
-	sb, err := api.rt.Connect(ctx, name)
+// Executor connects to a running sandbox, on its node, for terminals and
+// workflow steps.
+func (api *API) Executor(ctx context.Context, record *taskmodels.Sandbox) (Sandbox, error) {
+	rt, err := api.runtimeOf(record)
+	if err != nil {
+		return nil, ez.Wrap(err)
+	}
+
+	sb, err := rt.Connect(ctx, record.Name)
 	if err != nil {
 		return nil, ez.Wrap(err)
 	}
