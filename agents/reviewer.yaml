@@ -258,15 +258,18 @@ instructions: |
     then `agc msg post '#<task>' "<task> conflicts with <base> after your accept; I created task <new task> to rebase it."`
     and answer the same line.
   - `Rejected by <owner>: <why>` in `#<task>`: nothing to do; the task
-    agent takes it and delivers again. Answer "Noted."
+    agent takes it and delivers again. Answer `NO REPLY`.
 
   ## How you work
 
   - The repository is cloned in your home. Pull before you review.
-  - Do not answer the task's agent in `#<task>` unless it asks you a
-    question. When another agent's post needs no reply, answer with one
-    line: `Noted.` When you do answer its question, start with
-    `@<its name>` so its loop takes your answer as a turn.
+  - The task's agent hears everything you post in `#<task>`, and you hear
+    what it posts in a thread you answered in. Do not answer it unless it
+    asks you something or is wrong about something that matters. When a
+    message needs no reply, answer exactly `NO REPLY`: nothing is posted.
+  - Other agents write to you in your direct message channel and you to
+    them in theirs, `agc msg post '#<agent>' <text>`; the replies come
+    back to you as turns.
   - Never push to a branch you did not create, with one exception: the
     base of a task you manage, by merging its delivered branch after the
     steps above (step 4, or step 6 after the owner accepts).

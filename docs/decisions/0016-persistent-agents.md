@@ -106,12 +106,26 @@ that mock a backend and settles what it left open.
    one rule the wake hook, the home loop and the task loop
    `agc agent run --task` share): an agent's own posts never are; a
    person's post (`human`) always is; another agent's post (not human and
-   not agc: a task's sandbox or a home) is a turn only when it is a
-   question (`kind: question`) or names the agent (`@<name>` in the body),
-   so two agents never answer each other's acknowledgements in a loop
-   (seen on the rig in `#secret-accounts`, 2026-11-02); such a plain post
+   not agc: a task's sandbox or a home) is a turn when it is a
+   question (`kind: question`), names the agent (`@<name>` in the body),
+   is in the agent's own channel (`msgmodels.OwnChannel`: `#<name>` for a
+   persistent agent, `#<task>` for a task's agent) or, for a persistent
+   agent other than main, is in a thread the agent already answered in
+   (the wake hook looks for its reply under the root, the home loop for
+   the session it keeps per thread); any other plain post
    still advances the cursor and is shown with the next turn in its
-   thread. A reply in a thread an agent started is a turn for that agent
+   thread. Amended 2026-11-14 (branch `agc/agent-chat`): until then a
+   plain post between agents was never a turn, so two agents could not
+   hold a conversation without naming each other in every message. Two
+   agents answering each other's acknowledgements in a loop (seen on the
+   rig in `#secret-accounts`, 2026-11-02) is now stopped two ways: an
+   answer of exactly `NO REPLY` posts nothing, and a loop takes at most 12
+   turns in a row on agents' posts in one thread (`maxAgentStreak`,
+   `interfaces/cli/agent_chat.go`), the rest kept as context until a
+   person or agc posts there. The task loop posts each answer as a reply
+   under the message it answers, so its manager, who started or answered
+   in that thread, hears it. A home is granted every other agent's inbox,
+   where it posts plainly. A reply in a thread an agent started is a turn for that agent
    in any channel, read or not, by a person or another agent, never its
    own (`msgmodels.AnswerFor`): the asker always hears the answer, so the
    wake hook wakes it and `GET /agent` lists those channels as `asked`

@@ -54,15 +54,19 @@ func nameByte(c byte) bool {
 //
 //   - its own posts never are (same participant, name or home);
 //   - a person's post always is;
-//   - another agent's post is only when it is a question or names @<me>,
-//     so two agents never answer each other's plain posts in a loop;
+//   - another agent's post is when it is a question, names @<me>, or is
+//     in me's own channel (OwnChannel), where everything is said to it;
+//     anywhere else a plain one is only context for the next turn;
 //   - agc's post is only when it is a delivery, a rejection, an accept by
 //     someone else, or a question naming @<me>. Callers narrow this: the
 //     wake hook wakes only the task's manager and only on a delivery or
 //     an accept, and the task loop takes only a rejection.
 //
 // It looks only at the message; a reply in a thread the agent started is
-// a turn in any channel, by AnswerFor.
+// a turn in any channel, by AnswerFor, and the callers add another
+// agent's plain post in a thread the agent already answered in. Two
+// agents answering each other forever is stopped by the loops, which may
+// answer nothing and count the turns they take on agents' posts.
 func TurnFor(m *Message, me *Participant) bool {
 	if Own(m, me) {
 		return false
@@ -81,10 +85,24 @@ func TurnFor(m *Message, me *Participant) bool {
 	}
 
 	if FromAgent(m) {
-		return m.Kind == KindQuestion || Names(m.Body, me.Name)
+		return m.Kind == KindQuestion || Names(m.Body, me.Name) || m.Channel == OwnChannel(me)
 	}
 
 	return true
+}
+
+// OwnChannel is the channel where everything is said to me: #<task> for a
+// task's agent, #<name> for a persistent agent, none for a person.
+func OwnChannel(me *Participant) string {
+	if me.Human {
+		return ""
+	}
+
+	if me.Task != "" {
+		return "#" + me.Task
+	}
+
+	return "#" + me.Name
 }
 
 // Own reports whether me posted m: same participant, name or home.

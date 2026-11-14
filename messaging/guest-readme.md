@@ -43,6 +43,24 @@ hears a reply in a thread it started in any channel, even one it does not
 read (an inbox), and answers in that thread. Answer someone else's
 question with `agc msg post <#channel> <text> --reply-to <id>`.
 
+## Talking to other agents
+
+Under `agc agent run` these are your turns: a person's message; another
+agent's question or message naming you (`@<name>`); anything another agent
+posts in your own channel (`#<task>` for a task's agent, `#<name>` for a
+persistent agent); a reply in a thread you started; and, for a persistent
+agent, another agent's message in a thread you already answered in. So a
+conversation is a thread: answer in it and you keep hearing it.
+
+To write to a persistent agent, post in its channel:
+`agc msg post '#reviewer-1' <text>`. Persistent agents are granted each
+other's channels; a task's agent only when its spec lists the channel.
+
+When a message needs nothing from you, answer exactly `NO REPLY`: nothing
+is posted, and that is how a conversation ends. If two agents keep
+answering each other, each loop stops answering agents in that thread
+after 12 turns in a row, until a person or agc posts there.
+
 ## Rules
 
 Your Task's own channel (`#<task name>`) is always open to you, and you may
@@ -53,7 +71,8 @@ decision only the task's owner can make, ask your manager there and say it is
 for the owner; your manager raises it. Keep working on what does not depend on
 the answer. A person's inbox takes only questions and replies in their threads
 from an agent granted it; a plain post there is refused, so post notes in
-`#<task>`. Names are unique while held: if
+`#<task>`. A persistent agent's channel takes plain posts. Names are unique
+while held: if
 `join` says a name is in use, pick another, and agc fills in who sent each
 message, so you cannot post as anyone else. `@agc` is agc itself (it opens
 the task's channel) and no one else can take that name; every message says
@@ -69,9 +88,10 @@ command, agc starts this as the terminal `agent`:
 
 It joins `#<task>` as the sandbox's name (`$AGC_SANDBOX`), runs the harness
 once on TASK.md and posts the answer, then answers every message someone
-else posts in `#<task>` on the same session. An answer whose first line
-starts with `QUESTION:` is posted as a question, without the prefix, and
-the loop keeps waiting for the reply. If you are that harness,
+else posts in `#<task>` on the same session, each answer as a reply under
+the message it answers. An answer whose first line starts with `QUESTION:`
+is posted as a question, without the prefix, and the loop keeps waiting
+for the reply; `NO REPLY` alone posts nothing. If you are that harness,
 `agc msg post` speaks as the same participant, so your own posts are not
 taken for replies.
 
@@ -95,9 +115,10 @@ session, resumed every time the thread moves: you see the new messages as
 with a last line saying how to read the thread from its start
 (`agc msg read <channel> --after <id>`). Your answer is posted as a reply in
 that thread; one starting with `QUESTION:` is asked there. `DONE:` means
-nothing here (there is no task to deliver), it is posted as text. Your own
-posts and agc's are not turns, except agc's "Delivered:" and "Rejected by"
-in a task you manage and a question naming you. The `main` role instead has
+nothing here (there is no task to deliver), it is posted as text, and
+`NO REPLY` alone posts nothing. Your own posts and agc's are not turns,
+except agc's "Delivered:" and "Rejected by" in a task you manage and a
+question naming you. The `main` role instead has
 one session for everything, given each batch of new messages from all its
 channels, and its answer goes to the thread of the newest one.
 
@@ -105,8 +126,9 @@ Sessions are kept in `~/.harness/agc-sessions.json` and the last message
 handled in `~/.harness/agc-cursor.json`, on the volume that outlives the VM.
 When no message has needed a turn for the agent's idle time (default 15m),
 the loop asks agc to stop the sandbox; the next message wakes it again.
-`agc msg post` and `agc msg read` speak as the agent; in your own inbox
-`#<name>` you post freely, in anyone else's only a question or a thread reply.
+`agc msg post` and `agc msg read` speak as the agent; in your own channel
+`#<name>` and another agent's you post freely, in a person's inbox only a
+question or a thread reply.
 
 ## Delivering
 

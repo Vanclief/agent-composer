@@ -49,6 +49,9 @@ func TestInstructions(t *testing.T) {
 				"  `agc msg ask '#fix-login' <question>` (or start your answer with\n" +
 				"  `QUESTION:`) so the question shows up as waiting on them, then keep\n" +
 				"  working on what does not depend on the answer.\n" +
+				"- Everything posted in `#fix-login` by someone else is your next turn, and your\n" +
+				"  answer is posted under it. When a message needs nothing from you, answer\n" +
+				"  exactly `NO REPLY`: nothing is posted.\n" +
 				"- If something needs a decision only franco can make, ask your manager\n" +
 				"  in `#fix-login` and say it is for the owner; your manager raises it.\n" +
 				"  Keep working on what does not depend on the answer.\n" +
@@ -114,6 +117,9 @@ func TestInstructions(t *testing.T) {
 				"  `agc msg ask '#call-the-bank' <question>` (or start your answer with\n" +
 				"  `QUESTION:`) so the question shows up as waiting on them, then keep\n" +
 				"  working on what does not depend on the answer.\n" +
+				"- Everything posted in `#call-the-bank` by someone else is your next turn, and your\n" +
+				"  answer is posted under it. When a message needs nothing from you, answer\n" +
+				"  exactly `NO REPLY`: nothing is posted.\n" +
 				"- If something needs a decision only franco can make, ask your manager\n" +
 				"  in `#call-the-bank` and say it is for the owner; your manager raises it.\n" +
 				"  Keep working on what does not depend on the answer.\n" +
@@ -180,6 +186,9 @@ func TestInstructions(t *testing.T) {
 				"  `agc msg ask '#bump-deps' <question>` (or start your answer with\n" +
 				"  `QUESTION:`) so the question shows up as waiting on them, then keep\n" +
 				"  working on what does not depend on the answer.\n" +
+				"- Everything posted in `#bump-deps` by someone else is your next turn, and your\n" +
+				"  answer is posted under it. When a message needs nothing from you, answer\n" +
+				"  exactly `NO REPLY`: nothing is posted.\n" +
 				"- Do not modify files outside the repository, and never print secret values.\n" +
 				"- When the work is finished, deliver it as \"Delivering\" below says. The\n" +
 				"  task is done only when your manager accepts it; a rejection comes\n" +

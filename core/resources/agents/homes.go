@@ -54,8 +54,10 @@ func (h homes) agentOf(ctx context.Context, home string) (*agent.Agent, *Templat
 // sandbox (ADR 0009 item 5), its owner's inbox #<owner>, so it can ask the
 // owner there, and the channels where it started a thread (Asked), so it
 // reads the replies and answers in the thread. The inbox is not in Reads:
-// only a reply in a thread the agent started there wakes it. The main
-// role needs no grants: messaging lets it in everywhere.
+// only a reply in a thread the agent started there wakes it. Every other
+// agent's inbox is granted too, so agents write to each other; what one
+// starts there it hears the replies to, through Asked. The main role
+// needs no grants: messaging lets it in everywhere.
 func (h homes) Caller(ctx context.Context, home string) (messaging.Caller, error) {
 	record, tmpl, err := h.agentOf(ctx, home)
 	if err != nil {
@@ -80,6 +82,20 @@ func (h homes) Caller(ctx context.Context, home string) (messaging.Caller, error
 
 	if record.Owner != "" && !slices.Contains(channels, "#"+record.Owner) {
 		grants = append(grants, messaging.Grant{Channel: "#" + record.Owner})
+	}
+
+	others, err := agent.ListAgents(ctx, h.api.db)
+	if err != nil {
+		return messaging.Caller{}, ez.Wrap(err)
+	}
+
+	for i := range others {
+		inbox := DMChannel(&others[i])
+		if inbox == "" || slices.Contains(channels, inbox) {
+			continue
+		}
+
+		grants = append(grants, messaging.Grant{Channel: inbox})
 	}
 
 	return messaging.Caller{Agent: home, Grants: grants}, nil

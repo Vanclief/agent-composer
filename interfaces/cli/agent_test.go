@@ -43,6 +43,8 @@ type fakeMessenger struct {
 	taken  map[string]bool
 	joined []string
 	posts  []string
+	// replies is what each post replied to, 0 for none.
+	replies []int64
 	// asked records questions; askErr fails them.
 	asked  []string
 	askErr error
@@ -73,6 +75,12 @@ func (m *fakeMessenger) Leave(ctx context.Context, participantID string) (*httpa
 func (m *fakeMessenger) Post(ctx context.Context, participantID, channel, body string, replyTo *int64) (*msgmodels.Message, error) {
 	m.nextID++
 	m.posts = append(m.posts, channel+" "+participantID+": "+body)
+
+	reply := int64(0)
+	if replyTo != nil {
+		reply = *replyTo
+	}
+	m.replies = append(m.replies, reply)
 
 	return &msgmodels.Message{ID: m.nextID, Channel: channel, ParticipantID: participantID, Body: body}, nil
 }
@@ -323,7 +331,9 @@ func TestAgentLoopPostsAQuestionThatFails(t *testing.T) {
 	}
 }
 
-func TestAgentLoopSkipsAnotherAgentsPlainPost(t *testing.T) {
+// In #<task>, the agent's own channel, another agent's plain post is a
+// turn like its question or a post naming the agent.
+func TestAgentLoopAnswersAnotherAgentInItsChannel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -360,11 +370,87 @@ func TestAgentLoopSkipsAnotherAgentsPlainPost(t *testing.T) {
 
 	wantTurns := []string{
 		"|# Fix login\n",
+		"s1|@reviewer-1 in #fix-login:\n\nI already reviewed this delivery.",
 		"s1|@reviewer-1 in #fix-login:\n\n@fix-login run git fetch",
 		"s1|@reviewer-1 in #fix-login:\n\nwhich sha?",
 		"s1|@franco in #fix-login:\n\nhello",
 	}
 	if !reflect.DeepEqual(harness.turns, wantTurns) {
 		t.Fatalf("turns:\n%s", strings.Join(harness.turns, "\n---\n"))
+	}
+}
+
+// An answer is a reply in the thread of the message it answers, and
+// NO REPLY alone posts nothing.
+func TestAgentLoopRepliesInTheThreadAndMayStaySilent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	first := message(3, "reviewer-1", "p-rev", "rebase onto the base first")
+	first.Agent = "reviewer-1"
+	root := int64(3)
+	second := message(5, "reviewer-1", "p-rev", "thanks")
+	second.Agent = "reviewer-1"
+	second.ReplyTo = &root
+
+	msg := &fakeMessenger{
+		cancel:  cancel,
+		nextID:  2,
+		lastIDs: map[string]int64{"#fix-login": 2},
+		script:  [][]msgmodels.Message{{first}, {second}},
+	}
+	harness := &fakeHarness{answers: map[int]string{3: " NO REPLY\n"}}
+	loop := &agentLoop{harness: harness, msg: msg, task: "fix-login", name: "fix-login", brief: "# Fix login\n"}
+
+	err := loop.run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(harness.turns) != 3 {
+		t.Fatalf("turns = %q, want 3", harness.turns)
+	}
+
+	wantPosts := []string{"#fix-login me: answer 1", "#fix-login me: answer 2"}
+	if !reflect.DeepEqual(msg.posts, wantPosts) {
+		t.Fatalf("posts = %q", msg.posts)
+	}
+	if !reflect.DeepEqual(msg.replies, []int64{0, 3}) {
+		t.Fatalf("replies = %v, want the brief's answer at the top and the second under message 3", msg.replies)
+	}
+}
+
+// Past maxAgentStreak turns in a row on agents' posts the loop stops
+// answering them until a person speaks.
+func TestAgentLoopStopsAnsweringAgentsAfterTheStreak(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	script := [][]msgmodels.Message{}
+	for i := 0; i < maxAgentStreak+2; i++ {
+		m := message(int64(10+i), "reviewer-1", "p-rev", "and another thing")
+		m.Agent = "reviewer-1"
+		script = append(script, []msgmodels.Message{m})
+	}
+
+	person := message(40, "franco", "p-franco", "stop that")
+	person.Human = true
+	again := message(41, "reviewer-1", "p-rev", "sorry")
+	again.Agent = "reviewer-1"
+	script = append(script, []msgmodels.Message{person}, []msgmodels.Message{again})
+
+	msg := &fakeMessenger{cancel: cancel, nextID: 2, lastIDs: map[string]int64{"#fix-login": 2}, script: script}
+	harness := &fakeHarness{}
+	loop := &agentLoop{harness: harness, msg: msg, task: "fix-login", name: "fix-login", brief: "# Fix login\n"}
+
+	err := loop.run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The brief, maxAgentStreak agent posts, the person, the agent again.
+	want := 1 + maxAgentStreak + 2
+	if len(harness.turns) != want {
+		t.Fatalf("turns = %d, want %d", len(harness.turns), want)
 	}
 }

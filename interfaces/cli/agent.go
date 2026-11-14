@@ -81,6 +81,8 @@ type agentLoop struct {
 	joined func(p *msgmodels.Participant) error
 	// images is where a turn's images are put, empty for defaultImagesDir.
 	images string
+	// streak counts the turns taken in a row on other agents' posts.
+	streak agentStreak
 }
 
 func agentCommand() *cli.Command {
@@ -235,7 +237,9 @@ func (l *agentLoop) run(ctx context.Context) error {
 
 	l.logf("joined %s as @%s, first turn on the brief", l.channel(), p.Name)
 
-	session := l.turn(ctx, p, l.brief, "")
+	l.streak = agentStreak{}
+
+	session := l.turn(ctx, p, l.brief, "", nil)
 
 	for {
 		res, err := l.msg.Wait(ctx, l.channel(), cursor, agentWaitTimeout)
@@ -264,6 +268,11 @@ func (l *agentLoop) run(ctx context.Context) error {
 				continue
 			}
 
+			if !l.streak.allows(l.task, &m) {
+				l.logf("message %d from @%s is not answered: %d turns in a row on agents' posts, waiting for a person or agc", m.ID, m.From, maxAgentStreak)
+				continue
+			}
+
 			prompt := messagePrompt(m, l.channel(), imagePaths(ctx, l.msg, l.images, m))
 			if session == "" {
 				// The first turn failed, so the brief was never read.
@@ -271,7 +280,8 @@ func (l *agentLoop) run(ctx context.Context) error {
 			}
 
 			l.logf("message %d from @%s, next turn", m.ID, m.From)
-			session = l.turn(ctx, p, prompt, session)
+			thread := threadOf(&m)
+			session = l.turn(ctx, p, prompt, session, &thread)
 		}
 	}
 }
@@ -289,9 +299,10 @@ func messagePrompt(m msgmodels.Message, channel string, images []string) string 
 
 // isTurn reports whether m, not the loop's own, is the agent's next turn.
 // agc's posts are not, except a rejection; another agent's post is only
-// when it is a question or names the agent (msgmodels.TurnFor, ADR 0016
-// item 6); the manager's and the owner's /accept and /reject are not
-// either, since agc answers them in the channel.
+// when it is a question, names the agent or is in #<task>, the agent's own
+// channel (msgmodels.TurnFor, ADR 0016 item 6); the manager's and the
+// owner's /accept and /reject are not either, since agc answers them in
+// the channel.
 func (l *agentLoop) isTurn(m msgmodels.Message, me *msgmodels.Participant) bool {
 	if isSystem(m) {
 		return strings.HasPrefix(m.Body, msgmodels.RejectedPrefix)
@@ -387,14 +398,21 @@ func (l *agentLoop) lastID(ctx context.Context) (int64, error) {
 }
 
 // turn runs the harness once and posts the answer, or the failure, in the
-// channel; an answer starting with QUESTION: is posted as a question
-// without the prefix; one starting with DONE: delivers instead, and is
-// posted only when the delivery fails. It returns the session to continue, which
-// stays the old one when the harness gave none.
-func (l *agentLoop) turn(ctx context.Context, p *msgmodels.Participant, prompt string, session string) string {
+// channel, as a reply in the thread of the message it answers (replyTo,
+// nil for the brief); an answer starting with QUESTION: is posted as a
+// question without the prefix; one starting with DONE: delivers instead,
+// and is posted only when the delivery fails; NO REPLY alone posts
+// nothing. It returns the session to continue, which stays the old one
+// when the harness gave none.
+func (l *agentLoop) turn(ctx context.Context, p *msgmodels.Participant, prompt string, session string, replyTo *int64) string {
 	answer, next, err := l.harness.Run(ctx, prompt, session)
 	if next == "" {
 		next = session
+	}
+
+	if err == nil && isSilent(answer) {
+		l.logf("nothing to say, no post")
+		return next
 	}
 
 	body := strings.TrimSpace(answer)
@@ -433,7 +451,7 @@ func (l *agentLoop) turn(ctx context.Context, p *msgmodels.Participant, prompt s
 		l.logf("cannot ask, posting the answer: %s", ez.ErrorMessage(err))
 	}
 
-	_, err = l.msg.Post(ctx, p.ID, l.channel(), body, nil)
+	_, err = l.msg.Post(ctx, p.ID, l.channel(), body, replyTo)
 	if err != nil {
 		l.logf("cannot post the answer: %s", ez.ErrorMessage(err))
 	}

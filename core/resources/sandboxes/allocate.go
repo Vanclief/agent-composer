@@ -402,6 +402,9 @@ func Instructions(owner *taskmodels.Task, spec task.Spec) string {
 	b.WriteString("  `agc msg ask '#" + name + "' <question>` (or start your answer with\n")
 	b.WriteString("  `QUESTION:`) so the question shows up as waiting on them, then keep\n")
 	b.WriteString("  working on what does not depend on the answer.\n")
+	b.WriteString("- Everything posted in `#" + name + "` by someone else is your next turn, and your\n")
+	b.WriteString("  answer is posted under it. When a message needs nothing from you, answer\n")
+	b.WriteString("  exactly `NO REPLY`: nothing is posted.\n")
 
 	if owner.Owner != "" {
 		b.WriteString("- If something needs a decision only " + owner.Owner + " can make, ask your manager\n")

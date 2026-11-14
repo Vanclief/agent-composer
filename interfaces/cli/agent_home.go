@@ -165,6 +165,9 @@ type homeLoop struct {
 	// pending holds, per session key, other agents' plain posts that were
 	// no turn, shown with the next turn in that thread.
 	pending map[string][]AgentRecord
+	// streak counts, per session key, the turns taken in a row on other
+	// agents' posts.
+	streak agentStreak
 }
 
 // homeTurn is the work of one turn: the new messages of one thread.
@@ -404,9 +407,9 @@ func (l *homeLoop) reads(channel string) bool {
 }
 
 // isTurn reports whether m is for the agent (msgmodels.TurnFor: a
-// person's post, another agent's question or post naming it, agc's
-// rejection, delivery, accept by someone else or question naming it,
-// never its own) and not older than since.
+// person's post, another agent's question, post naming it or post in its
+// inbox, agc's rejection, delivery, accept by someone else or question
+// naming it, never its own) and not older than since.
 func (l *homeLoop) isTurn(m msgmodels.Message, since time.Time) bool {
 	if !since.IsZero() && m.CreatedAt.Before(since) {
 		return false
@@ -485,9 +488,13 @@ func (l *homeLoop) isContext(m msgmodels.Message, since time.Time) bool {
 
 // plan groups the messages that are turns by thread: one turn per root,
 // in the order the roots first appear, or, for main, one turn for all.
-// Another agent's plain post is no turn (ADR 0016 item 6); it is kept as
-// context and shown with the next turn in its thread. A reply in a thread
-// the agent started is a turn in any channel (isAnswer).
+// Another agent's plain post is a turn in the agent's inbox and in a
+// thread the agent already took a turn in (it has a session); elsewhere
+// it is kept as context and shown with the next turn in its thread
+// (ADR 0016 item 6). A reply in a thread the agent started is a turn in
+// any channel (isAnswer). Past maxAgentStreak turns in a row on agents'
+// posts in one thread, theirs are context again until a person or agc
+// speaks there.
 func (l *homeLoop) plan(ctx context.Context, messages []msgmodels.Message, since time.Time) []homeTurn {
 	for _, m := range messages {
 		l.remember(m)
@@ -495,6 +502,9 @@ func (l *homeLoop) plan(ctx context.Context, messages []msgmodels.Message, since
 
 	if l.pending == nil {
 		l.pending = map[string][]AgentRecord{}
+	}
+	if l.streak == nil {
+		l.streak = agentStreak{}
 	}
 
 	turns := []homeTurn{}
@@ -517,6 +527,16 @@ func (l *homeLoop) plan(ctx context.Context, messages []msgmodels.Message, since
 		key := threadSessionKey(m.Channel, root)
 		if l.role == mainRole {
 			key = mainSessionKey
+		}
+
+		if !turn && l.role != mainRole && l.sessions != nil && l.sessions.Get(key) != "" {
+			// Another agent's plain post in a thread the agent is in.
+			turn = true
+		}
+
+		if turn && !l.streak.allows(key, &m) {
+			l.logf("message %d from @%s in %s is not answered: %d turns in a row on agents' posts in its thread, waiting for a person or agc", m.ID, m.From, m.Channel, maxAgentStreak)
+			turn = false
 		}
 
 		if !turn {
@@ -589,7 +609,8 @@ func (l *homeLoop) fetchParent(ctx context.Context, channel string, id int64) (i
 // take runs one turn and posts the answer as a reply to the thread's
 // root. A new thread (or main's first turn ever) starts a session on the
 // brief; a known one resumes. A thread's harness runs in its worktree
-// when the home has a clone. A failing harness is reported in the thread.
+// when the home has a clone. A failing harness is reported in the thread;
+// an answer of NO REPLY alone posts nothing.
 // Turns of different threads call it at once (turnRunner).
 func (l *homeLoop) take(ctx context.Context, t homeTurn) {
 	session := l.sessions.Get(t.key)
@@ -623,6 +644,11 @@ func (l *homeLoop) take(ctx context.Context, t homeTurn) {
 		if saveErr != nil {
 			l.logf("cannot save the sessions: %s", ez.ErrorMessage(saveErr))
 		}
+	}
+
+	if err == nil && isSilent(answer) {
+		l.logf("nothing to say on %s, no post", t.key)
+		return
 	}
 
 	body := strings.TrimSpace(answer)

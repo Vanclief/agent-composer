@@ -1126,6 +1126,26 @@ func TestHomeSocketServesTheAgent(t *testing.T) {
 		t.Fatalf("GET /agent after asking = %+v, want #franco asked", got)
 	}
 
+	// Another agent's inbox is granted too: a plain post there starts a
+	// thread whose replies it waits for.
+	env.create(t, "designer")
+
+	note, err := client.Post(ctx, p.ID, "#designer-1", "The stop icon is merged.", nil)
+	if err != nil {
+		t.Fatalf("a plain post in another agent's inbox: %v", err)
+	}
+	if note.Kind != msgmodels.KindMessage {
+		t.Fatalf("post in #designer-1 = %+v", note)
+	}
+
+	got, err = client.Agent(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Asked, []string{"#designer-1", "#franco"}) {
+		t.Fatalf("GET /agent after writing to designer-1: asked = %q, want #designer-1 and #franco", got.Asked)
+	}
+
 	_, err = env.tasks.Create(ctx, nil, &tasks.CreateRequest{Title: "Not mine", Brief: "b", Manager: "franco"})
 	if err != nil {
 		t.Fatal(err)
@@ -1386,15 +1406,56 @@ func TestTurnForIsStoredOnTheMessage(t *testing.T) {
 		t.Fatalf("agc's plain post: turn_for = %q", got)
 	}
 
-	// Another agent's plain post, neither a question nor naming it (a
-	// thread reply, the only plain post the inbox takes from it).
-	other, err := env.msg.Post(ctx, reviewer, reviewerP.ID, "#designer-1", "looks fine", &hello.ID, "")
+	// Another agent's plain post in the agent's inbox is said to it.
+	other, err := env.msg.Post(ctx, reviewer, reviewerP.ID, "#designer-1", "looks fine", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = stored(other)
+	if !reflect.DeepEqual(got, []string{"designer-1"}) {
+		t.Fatalf("another agent's plain post in its inbox: turn_for = %q, want designer-1", got)
+	}
+
+	// Elsewhere, in a channel the agent reads, another agent's plain post
+	// is a turn only in a thread the agent already answered in.
+	env.create(t, "watcher")
+	watcher := messaging.Caller{Agent: "watcher-1", Grants: []messaging.Grant{{Channel: "#ci-main"}}}
+	watcherP, err := env.msg.Join(ctx, watcher, "watcher-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewerCI := messaging.Caller{Agent: "reviewer-1", Grants: []messaging.Grant{{Channel: "#ci-main"}}}
+
+	red, err := env.msg.Post(ctx, reviewerCI, reviewerP.ID, "#ci-main", "the build is red", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = stored(red)
 	if len(got) != 0 {
-		t.Fatalf("another agent's plain post: turn_for = %q", got)
+		t.Fatalf("another agent's plain post in a channel it reads: turn_for = %q", got)
+	}
+
+	still, err := env.msg.Post(ctx, reviewerCI, reviewerP.ID, "#ci-main", "still red", &red.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = stored(still)
+	if len(got) != 0 {
+		t.Fatalf("a plain reply in a thread it is not in: turn_for = %q", got)
+	}
+
+	_, err = env.msg.Post(ctx, watcher, watcherP.ID, "#ci-main", "looking at the runner", &red.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	green, err := env.msg.Post(ctx, reviewerCI, reviewerP.ID, "#ci-main", "green again", &red.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = stored(green)
+	if !reflect.DeepEqual(got, []string{"watcher-1"}) {
+		t.Fatalf("a plain reply in a thread it answered in: turn_for = %q, want watcher-1", got)
 	}
 
 	// Naming it makes it a turn.

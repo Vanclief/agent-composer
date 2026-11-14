@@ -577,7 +577,9 @@ func TestInboxTakesOnlyQuestionsAndAnswersFromAgents(t *testing.T) {
 	}
 }
 
-func TestAnAgentsInboxTakesOnlyQuestionsAndAnswersFromOtherAgents(t *testing.T) {
+// A persistent agent's #<name> is where agents talk to it: anyone
+// granted it posts plainly there, unlike in a person's inbox.
+func TestAnAgentsInboxTakesPlainPostsFromOtherAgents(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
 
@@ -589,13 +591,11 @@ func TestAnAgentsInboxTakesOnlyQuestionsAndAnswersFromOtherAgents(t *testing.T) 
 	task := join(t, svc, worker, "fix-login")
 	franco := join(t, svc, human, "franco")
 
-	// Another agent's or a task's plain note is refused.
-	_, err := svc.Post(ctx, reviewer, other.ID, "#designer-1", "FYI, merged.", nil, "")
-	wantCode(t, err, ez.ENOTAUTHORIZED)
-	_, err = svc.Post(ctx, worker, task.ID, "#designer-1", "FYI, merged.", nil, "")
-	wantCode(t, err, ez.ENOTAUTHORIZED)
+	// Another agent's or a task's plain post goes through.
+	post(t, svc, reviewer, other, "#designer-1", "The stop icon is merged.")
+	post(t, svc, worker, task, "#designer-1", "The mock is on my branch.")
 
-	// A question, and a reply in a thread there, go through.
+	// So do a question and a reply in a thread there.
 	q, err := svc.Post(ctx, reviewer, other.ID, "#designer-1", "Which icon for stop?", nil, msgmodels.KindQuestion)
 	if err != nil {
 		t.Fatal(err)
@@ -617,8 +617,11 @@ func TestAnAgentsInboxTakesOnlyQuestionsAndAnswersFromOtherAgents(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// The agent's inbox is its own: it is still held to the rule in another agent's.
-	_, err = svc.Post(ctx, designer, self.ID, "#reviewer-1", "note", nil, "")
+	// It posts plainly in another agent's too, and is still held to the
+	// rule in a person's inbox.
+	post(t, svc, designer, self, "#reviewer-1", "note")
+	asker := Caller{Agent: "designer-1", Grants: []Grant{{Channel: "#franco"}}}
+	_, err = svc.Post(ctx, asker, self.ID, "#franco", "note", nil, "")
 	wantCode(t, err, ez.ENOTAUTHORIZED)
 
 	// #<task> is not an inbox, though a task participant is named after it.

@@ -688,3 +688,98 @@ func TestHomeLoopHearsTheAnswerToItsQuestionInAChannelItDoesNotRead(t *testing.T
 		t.Fatalf("waits = %q", msg.waits)
 	}
 }
+
+// persistentMsg is a post by another persistent agent.
+func persistentMsg(id int64, channel, from string, replyTo int64, body string) msgmodels.Message {
+	m := homeMsg(id, channel, from, replyTo, body)
+	m.Agent = from
+
+	return m
+}
+
+// Another agent's plain post is a turn in the agent's inbox and in a
+// thread the agent already took a turn in; NO REPLY alone posts nothing.
+func TestHomeLoopChatsWithAnotherAgent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := &fakeHomeMessenger{
+		cancel: cancel,
+		nextID: 100,
+		agent:  msgclient.AgentResponse{Agent: msgclient.AgentView{Name: "reviewer-1", Role: "reviewer"}, Channels: []string{"#reviewer-1", "#b"}, Idle: "15m"},
+		script: [][]msgmodels.Message{
+			// A plain post in the inbox: a turn.
+			{persistentMsg(10, "#reviewer-1", "designer-1", 0, "the mock is ready")},
+			// A plain post that starts a thread elsewhere: no turn.
+			{agentMsg(11, "#b", "fix-login", 0, "pushed")},
+			// A person brings the reviewer into that thread.
+			{homeMsg(12, "#b", "franco", 11, "is that right?")},
+			// Now the agent's plain reply there is a turn, answered with
+			// nothing.
+			{agentMsg(13, "#b", "fix-login", 11, "it is, see the diff")},
+			// And the designer's follow-up in the inbox thread.
+			{persistentMsg(14, "#reviewer-1", "designer-1", 10, "any notes?")},
+		},
+	}
+	harness := &homeHarness{answers: map[int]string{3: "NO REPLY"}}
+	loop, _ := newHomeLoop(t, msg, harness)
+
+	err := loop.run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(harness.turns) != 4 {
+		t.Fatalf("turns = %#v, want 4", harness.turns)
+	}
+	if !strings.Contains(harness.turns[2].prompt, "it is, see the diff") || harness.turns[2].session != "s2" {
+		t.Fatalf("the third turn is not the agent's reply on the thread's session: %#v", harness.turns[2])
+	}
+
+	wantPosts := []homePost{
+		{channel: "#reviewer-1", body: "answer 1", replyTo: 10},
+		{channel: "#b", body: "answer 2", replyTo: 11},
+		{channel: "#reviewer-1", body: "answer 4", replyTo: 10},
+	}
+	if !reflect.DeepEqual(msg.posts, wantPosts) {
+		t.Fatalf("posts = %+v", msg.posts)
+	}
+}
+
+// Past maxAgentStreak turns in a row on agents' posts in one thread the
+// loop keeps theirs as context until a person speaks there.
+func TestHomeLoopStopsAnsweringAgentsAfterTheStreak(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	script := [][]msgmodels.Message{{persistentMsg(10, "#reviewer-1", "designer-1", 0, "hello")}}
+	for i := 1; i < maxAgentStreak+2; i++ {
+		script = append(script, []msgmodels.Message{persistentMsg(int64(10+i), "#reviewer-1", "designer-1", 10, "and another thing")})
+	}
+	script = append(script, []msgmodels.Message{homeMsg(50, "#reviewer-1", "franco", 10, "wrap it up")})
+
+	msg := &fakeHomeMessenger{
+		cancel: cancel,
+		nextID: 100,
+		agent:  msgclient.AgentResponse{Agent: msgclient.AgentView{Name: "reviewer-1", Role: "reviewer"}, Channels: []string{"#reviewer-1"}, Idle: "15m"},
+		script: script,
+	}
+	harness := &homeHarness{}
+	loop, _ := newHomeLoop(t, msg, harness)
+
+	err := loop.run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// maxAgentStreak agent posts, then the person's.
+	if len(harness.turns) != maxAgentStreak+1 {
+		t.Fatalf("turns = %d, want %d", len(harness.turns), maxAgentStreak+1)
+	}
+
+	// The two posts left unanswered are shown with the person's turn.
+	last := harness.turns[len(harness.turns)-1].prompt
+	if strings.Count(last, "and another thing") != 2 || !strings.Contains(last, "wrap it up") {
+		t.Fatalf("the person's turn does not carry the unanswered posts:\n%s", last)
+	}
+}

@@ -73,7 +73,9 @@ func (api *API) turnNames(ctx context.Context, m *msgmodels.Message) []string {
 
 // turnFor returns the agents, asleep or awake, for which the message is a
 // turn: in a channel they read, by msgmodels.TurnFor, a person's post,
-// another agent's question or post naming them, never their own post; or
+// another agent's question, post naming them or post in their inbox,
+// never their own post; another agent's plain post in a thread they
+// already answered in (repliedIn; not main, which has no threads); or
 // anywhere, a reply in a thread they started (msgmodels.AnswerFor), so the
 // asker hears the answer. agc's own posts are a turn only for the manager
 // of the task whose channel they are in, and only for a delivery or an
@@ -105,7 +107,16 @@ func (api *API) turnFor(ctx context.Context, m *msgmodels.Message) []agent.Agent
 			continue
 		}
 
-		if !msgmodels.TurnFor(m, reader) {
+		turn := msgmodels.TurnFor(m, reader)
+		if !turn && root != nil && msgmodels.FromAgent(m) && !msgmodels.Own(m, reader) && !strings.EqualFold(record.Role, MainRole) {
+			turn, err = api.repliedIn(ctx, record, root)
+			if err != nil {
+				log.Warn().Err(err).Str("agent", record.Name).Msg("cannot read the agent's replies for the wake hook")
+				continue
+			}
+		}
+
+		if !turn {
 			continue
 		}
 
@@ -141,6 +152,29 @@ func (api *API) turnFor(ctx context.Context, m *msgmodels.Message) []agent.Agent
 	}
 
 	return turns
+}
+
+// repliedIn reports whether the agent record already posted a reply
+// under root: it is in that thread, so what other agents say there is
+// said to it too. The home loop tells the same from the session it keeps
+// per thread.
+func (api *API) repliedIn(ctx context.Context, record *agent.Agent, root *msgmodels.Message) (bool, error) {
+	// grug: replies are looked up by reply_to = root, which is what the
+	// agent loops post. A reply to a reply, by hand with --reply-to, is
+	// missed; follow the chain here if that shows up.
+	replied, err := api.db.NewSelect().
+		Model((*msgmodels.Message)(nil)).
+		Where("reply_to = ?", root.ID).
+		Where(`"from" = ?`, record.Name).
+		Where("human = ?", false).
+		Where("task = ''").
+		Where("agent <> ''").
+		Exists(ctx)
+	if err != nil {
+		return false, ez.Wrap(err)
+	}
+
+	return replied, nil
 }
 
 // asleep reports whether record's home is asleep.

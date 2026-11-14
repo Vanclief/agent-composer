@@ -15,6 +15,7 @@ func TestTurnFor(t *testing.T) {
 		{"another agent's plain post", Message{From: "fix-login", ParticipantID: "p-task", Task: "fix-login", Body: "Nothing new to do.", Kind: KindMessage}, false},
 		{"another agent's question", Message{From: "fix-login", ParticipantID: "p-task", Task: "fix-login", Body: "which branch?", Kind: KindQuestion}, true},
 		{"another agent's post naming me", Message{From: "watcher-1", ParticipantID: "p-watch", Agent: "watcher-1", Body: "@reviewer-1 please fetch", Kind: KindMessage}, true},
+		{"another agent's plain post in my inbox", Message{Channel: "#reviewer-1", From: "designer-1", ParticipantID: "p-des", Agent: "designer-1", Body: "the mock is ready", Kind: KindMessage}, true},
 		{"another agent's post naming someone else", Message{From: "watcher-1", ParticipantID: "p-watch", Agent: "watcher-1", Body: "@reviewer-10 please fetch", Kind: KindMessage}, false},
 		{"my own post", Message{From: "reviewer-1", ParticipantID: "p-rev", Agent: "reviewer-1", Body: "which?", Kind: KindQuestion}, false},
 		{"agc's own accept of mine", Message{From: SystemName, ParticipantID: "p-agc", Body: "Accepted by reviewer-1.", Kind: KindMessage}, false},
@@ -25,6 +26,46 @@ func TestTurnFor(t *testing.T) {
 		got := TurnFor(&c.m, manager)
 		if got != c.want {
 			t.Errorf("%s: TurnFor = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestTurnForATaskAgentInItsChannel(t *testing.T) {
+	me := &Participant{ID: "p-task", Name: "fix-login", Task: "fix-login"}
+
+	cases := []struct {
+		name string
+		m    Message
+		want bool
+	}{
+		{"its manager's plain post in #<task>", Message{Channel: "#fix-login", From: "reviewer-1", ParticipantID: "p-rev", Agent: "reviewer-1", Body: "rebase first", Kind: KindMessage}, true},
+		{"another agent's plain post elsewhere", Message{Channel: "#releases", From: "reviewer-1", ParticipantID: "p-rev", Agent: "reviewer-1", Body: "released", Kind: KindMessage}, false},
+		{"its own post in #<task>", Message{Channel: "#fix-login", From: "fix-login", ParticipantID: "p-task", Task: "fix-login", Body: "on it", Kind: KindMessage}, false},
+		{"agc's other post in #<task>", Message{Channel: "#fix-login", From: SystemName, ParticipantID: "p-agc", Body: "Task fix-login created.", Kind: KindMessage}, false},
+	}
+
+	for _, c := range cases {
+		got := TurnFor(&c.m, me)
+		if got != c.want {
+			t.Errorf("%s: TurnFor = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestOwnChannel(t *testing.T) {
+	cases := []struct {
+		me   Participant
+		want string
+	}{
+		{Participant{Name: "fix-login-2", Task: "fix-login"}, "#fix-login"},
+		{Participant{Name: "reviewer-1", Agent: "reviewer-1-home2"}, "#reviewer-1"},
+		{Participant{Name: "franco", Human: true}, ""},
+	}
+
+	for _, c := range cases {
+		got := OwnChannel(&c.me)
+		if got != c.want {
+			t.Errorf("OwnChannel(%s) = %q, want %q", c.me.Name, got, c.want)
 		}
 	}
 }
