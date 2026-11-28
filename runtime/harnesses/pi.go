@@ -1,22 +1,21 @@
 package harnesses
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"os/exec"
 	"strings"
-	"syscall"
 
 	"github.com/google/uuid"
+	"github.com/vanclief/agent-composer/executor"
 	"github.com/vanclief/agent-composer/models/agent"
 	"github.com/vanclief/ez"
 )
 
 // PiCLI runs conversations through the pi coding agent
 // (`pi -p --mode json`), which emits a JSONL event stream.
-type PiCLI struct{}
+type PiCLI struct {
+	exec executor.Executor
+}
 
 type piConfig struct {
 	// Provider forces a provider (pi also accepts "provider/id" models).
@@ -97,32 +96,19 @@ func (c *PiCLI) Run(ctx context.Context, conversation *agent.Conversation, promp
 		args = append(args, prompt)
 	}
 
-	cmd := exec.CommandContext(ctx, "pi", args...)
-	cmd.Dir = workdir
+	run, runErr := runCommand(ctx, c.exec, executor.Command{
+		Name: "pi",
+		Args: args,
+		Dir:  workdir,
+	})
+	exitCode := run.ExitCode
 
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	runErr := cmd.Run()
-
-	exitCode := 0
-	if runErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) {
-			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
-				exitCode = status.ExitStatus()
-			}
-		}
-	}
-
-	rawOutput := stdout.String()
+	rawOutput := string(run.Stdout)
 	summary := parsePiRunSummary(rawOutput)
 
 	harnessError := summary.Error
 	if harnessError == "" {
-		harnessError = strings.TrimSpace(stderr.String())
+		harnessError = strings.TrimSpace(string(run.Stderr))
 	}
 
 	result := &RunResult{
@@ -172,8 +158,10 @@ func parsePiRunSummary(rawOutput string) piRunSummary {
 			continue
 		}
 
-		if message := findAssistantMessage(payload); message != nil {
-			if text := assistantText(message); text != "" {
+		message := findAssistantMessage(payload)
+		if message != nil {
+			text := assistantText(message)
+			if text != "" {
 				summary.LastAssistantMessage = text
 			}
 			stopReason := findFirstString(message, "stopReason")
@@ -186,7 +174,8 @@ func parsePiRunSummary(rawOutput string) piRunSummary {
 			} else if stopReason != "" {
 				summary.Error = ""
 			}
-			if usage, ok := message["usage"].(map[string]any); ok {
+			usage, ok := message["usage"].(map[string]any)
+			if ok {
 				summary.InputTokens = int64(numberValue(usage["input"]))
 				summary.OutputTokens = int64(numberValue(usage["output"]))
 				summary.CachedTokens = int64(numberValue(usage["cacheRead"]))
@@ -202,19 +191,23 @@ func parsePiRunSummary(rawOutput string) piRunSummary {
 func findAssistantMessage(value any) map[string]any {
 	switch typed := value.(type) {
 	case map[string]any:
-		if role, _ := typed["role"].(string); role == "assistant" {
-			if _, hasContent := typed["content"]; hasContent {
+		role, _ := typed["role"].(string)
+		if role == "assistant" {
+			_, hasContent := typed["content"]
+			if hasContent {
 				return typed
 			}
 		}
 		for _, child := range typed {
-			if found := findAssistantMessage(child); found != nil {
+			found := findAssistantMessage(child)
+			if found != nil {
 				return found
 			}
 		}
 	case []any:
 		for _, child := range typed {
-			if found := findAssistantMessage(child); found != nil {
+			found := findAssistantMessage(child)
+			if found != nil {
 				return found
 			}
 		}
@@ -233,8 +226,10 @@ func assistantText(message map[string]any) string {
 		if !ok {
 			continue
 		}
-		if blockType, _ := block["type"].(string); blockType == "text" {
-			if text, _ := block["text"].(string); text != "" {
+		blockType, _ := block["type"].(string)
+		if blockType == "text" {
+			text, _ := block["text"].(string)
+			if text != "" {
 				parts = append(parts, text)
 			}
 		}

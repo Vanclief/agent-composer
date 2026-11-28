@@ -13,7 +13,6 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/uptrace/bun/dialect"
 	"github.com/uptrace/bun/migrate"
 	cli "github.com/urfave/cli/v2"
 	"golang.org/x/sync/errgroup"
@@ -64,7 +63,12 @@ type deleteResult struct {
 
 // Run starts the CLI entrypoint.
 func Run(ctx context.Context, args []string) error {
-	app := &cli.App{
+	return newApp().RunContext(ctx, args)
+}
+
+// newApp builds the command tree.
+func newApp() *cli.App {
+	return &cli.App{
 		Name:    "agc",
 		Usage:   "Agent Composer interfaces",
 		Version: version,
@@ -78,12 +82,30 @@ func Run(ctx context.Context, args []string) error {
 				Name:  "verbose",
 				Usage: "Show info-level logs that one-shot commands normally suppress",
 			},
+			&cli.StringFlag{
+				Name:  "server",
+				Usage: "agc server the task and sandbox commands call instead of the local database and runtime (default $" + serverEnv + ")",
+			},
 		},
 		Action: func(c *cli.Context) error {
 			return cli.ShowAppHelp(c)
 		},
 		Commands: []*cli.Command{
 			workflowCommand(),
+			msgCommand(),
+			withAgentAdmin(agentCommand()),
+			taskCommand(),
+			sandboxCommand(),
+			scheduleCommand(),
+			triggersCommand(),
+			skillCommand(),
+			rulesCommand(),
+			beliefsCommand(),
+			evidenceCommand(),
+			decisionsCommand(),
+			actionsCommand(),
+			proposalsCommand(),
+			gatesCommand(),
 			{
 				Name:  "mcp",
 				Usage: "Start the AGC MCP stdio server",
@@ -129,8 +151,6 @@ func Run(ctx context.Context, args []string) error {
 			},
 		},
 	}
-
-	return app.RunContext(ctx, args)
 }
 
 // quietLogs drops info-level logging for one-shot commands — their
@@ -378,10 +398,28 @@ func runServer(ctx context.Context, project string) error {
 	}
 
 	group, gctx := errgroup.WithContext(ctx)
-	app := restserver.New(gctx, stack.Controller, stack.HooksAPI, stack.WorkflowAPI)
+	app := restserver.New(gctx, stack.Controller, stack.HooksAPI, stack.WorkflowAPI, stack.TasksAPI, stack.SchedulesAPI, stack.KnowledgeAPI, stack.SkillsAPI, stack.AgentsAPI, stack.AccountsAPI, stack.Messaging, stack.Events)
 
 	group.Go(func() error {
 		stack.StartScheduler(gctx)
+		return nil
+	})
+
+	// Scheduled tasks run only under agc rest (ADR 0012).
+	group.Go(func() error {
+		stack.SchedulesAPI.Start(gctx)
+		return nil
+	})
+
+	// Account usage is polled only under agc rest, every 10 minutes.
+	group.Go(func() error {
+		stack.AccountsUsage.Start(gctx)
+		return nil
+	})
+
+	// The sandbox collector runs only under agc rest too (ADR 0008 "Garbage collection").
+	group.Go(func() error {
+		stack.TasksAPI.Sandboxes.StartGC(gctx)
 		return nil
 	})
 
@@ -605,13 +643,9 @@ func runMigrationByName(ctx context.Context, name string) error {
 	}
 	defer ctrl.DB.Close() // nolint:errcheck // Close errors are not actionable here.
 
-	// Registered migrations contain PostgreSQL-specific SQL. A SQLite
-	// database is always created from the current model schema, so it has
-	// nothing to migrate.
-	if ctrl.DB.Dialect().Name() != dialect.PG {
-		return ez.New(ez.EINVALID, "Migrations only apply to PostgreSQL. SQLite databases are created with the current schema and never need them", nil)
-	}
-
+	// Startup already applied every pending migration, so this mostly
+	// reports a migration as applied. It shares bun's migration tables with
+	// the startup run.
 	fullMigrator := migrate.NewMigrator(ctrl.DB.DB, appmigrations.Migrations)
 	err = fullMigrator.Init(ctx)
 	if err != nil {
